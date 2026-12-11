@@ -213,6 +213,16 @@ function mutate(key,fn){
     t.set(ref,{data:JSON.stringify(o), updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
   }); });
 }
+/* v1.3.3 (bug 04): change the picture and text lists in ONE transaction (both or neither), so a send can't leave a code in both */
+function mutate2(k1,k2,fn){
+  if(DEMO){ var a=clone(mem[k1]||{items:[]}), b=clone(mem[k2]||{items:[]}); a.items=a.items||[]; b.items=b.items||[]; fn(a,b); return put(k1,a).then(function(){ return put(k2,b); }); }
+  var r1=kv.doc(k1), r2=kv.doc(k2);
+  return db.runTransaction(function(t){ return Promise.all([t.get(r1),t.get(r2)]).then(function(s){
+    var a=parseDoc(s[0])||{items:[]}, b=parseDoc(s[1])||{items:[]}; a.items=a.items||[]; b.items=b.items||[]; fn(a,b);
+    t.set(r1,{data:JSON.stringify(a), updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
+    t.set(r2,{data:JSON.stringify(b), updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
+  }); });
+}
 function fail(e){ say('bad','Not saved: '+(e&&e.message||e)+'. Check the internet and try again.'); }
 
 /* ---------------- start ---------------- */
@@ -261,7 +271,9 @@ function inStockPhotos(photos, it){   // same rule as the overlay: hide photos o
   (it.rows||[]).forEach(function(r){ words(r).forEach(function(w){ inS[w]=known[w]=1; }); });
   (it.sold||[]).forEach(function(r){ words(r).forEach(function(w){ known[w]=1; }); });
   var keep=photos.filter(function(p){ var ws=words(p.v); if(!ws.length) return true; if(!ws.some(function(w){ return known[w]; })) return true; return ws.some(function(w){ return inS[w]; }); });
-  return keep.length?keep:photos;
+  /* v1.3.3 (bug 12): every photo is of a sold-out colour → none (v1.3.2 showed them all again). The overlay shows the card as a text
+     card. Only when the whole code is sold out do the photos stay, with អស់ស្តុក, as before. */
+  return keep.length?keep:(soldOut(it)?photos:[]);
 }
 function wText(it){ var w=it&&it.weights; return w?Object.keys(w).filter(function(z){ return String(w[z]||'').trim(); }).map(function(z){ return (z?z+' ':'')+w[z]; }).join(' · '):''; }   // v1.3.1 ⚖ from the extension
 function soldOut(it){ return !!(it && Array.isArray(it.sold) && Array.isArray(it.rows) && !it.rows.length); }   // v1.3: every colour sold on Vrich
@@ -277,13 +289,12 @@ function sendCode(raw){
   var dropped=null;
   $('code').value='';
   Promise.resolve()
-  .then(function(){ return mutate('vhshop_overlay_pics',function(o){
+  .then(function(){ return mutate2('vhshop_overlay_pics','vhshop_overlay_text',function(o,tx){   // v1.3.3 (bug 04): both in one transaction
+    dropped=null;
     o.items=o.items.filter(function(x){ return norm(x.code)!==c; });
     if(pic){ o.items.unshift(item); if(o.items.length>3) dropped=o.items.pop().code; }
-  }); })
-  .then(function(){ return mutate('vhshop_overlay_text',function(o){
-    o.items=o.items.filter(function(x){ return norm(x.code)!==c; });
-    if(!pic) o.items.unshift(item);
+    tx.items=tx.items.filter(function(x){ return norm(x.code)!==c; });
+    if(!pic) tx.items.unshift(item);
   }); })
   .then(function(){
     var where=pic?'picture card':'text card', l=lab||base, off=dropped?' '+dropped+' moved off the stream (max 3).':'';
@@ -324,7 +335,9 @@ function renderPrepChips(){
 var cardsPending=false;
 function editing(){ var a=document.activeElement; return a && a.tagName==='INPUT' && ($('pics').contains(a)||$('texts').contains(a)); }
 document.addEventListener('focusout',function(){ setTimeout(function(){ if(cardsPending && !editing()){ cardsPending=false; renderCards(); } },0); });
-function editItem(key,c,fn){ return mutate(key,function(o){ o.items.forEach(function(x){ if(norm(x.code)===c) fn(x); }); }).catch(fail); }
+/* v1.3.3 (bug 06): resolves true only when the change was saved, false after a failure (fail() has already said why) —
+   v1.3.2 resolved after a failure too, so the price box went on to say "price → 7.20$" although nothing was saved */
+function editItem(key,c,fn){ return mutate(key,function(o){ o.items.forEach(function(x){ if(norm(x.code)===c) fn(x); }); }).then(function(){ return true; },function(e){ fail(e); return false; }); }
 function removeItem(key,c){ return mutate(key,function(o){ o.items=o.items.filter(function(x){ return norm(x.code)!==c; }); }).then(function(){ say('ok',c+' removed from stream.'); }).catch(fail); }
 var noteT={};
 function saveNote(c,v){
@@ -349,14 +362,14 @@ function priceBox(key,it,c,defPrice){
   var inp=w.querySelector('input'); inp.value=it.price||defPrice||'';
   var commit=function(){ var v=inp.value.trim(); if(v===(it.price||defPrice||'')) return;
     if(v && !/^\d+(\.\d+)?$/.test(v)){ say('warn','Price should be a number like 6.8'); return; }
-    editItem(key,c,function(x){ x.price=v; }).then(function(){ say('ok',c+' price → '+(v||'—')+'$ on stream.'); }); };
+    editItem(key,c,function(x){ x.price=v; }).then(function(ok){ if(ok) say('ok',c+' price → '+(v||'—')+'$ on stream.'); else inp.value=it.price||defPrice||''; }); };   // v1.3.3 (bug 06): back to the saved price
   inp.addEventListener('change',commit); inp.addEventListener('keydown',function(e){ if(e.key==='Enter') inp.blur(); });
   return w;
 }
 function labelBox(key,it,c){
   var inp=document.createElement('input'); inp.className='lab'; inp.setAttribute('list','labels'); inp.placeholder='label'; inp.setAttribute('aria-label','Label of '+c);
   inp.value=it.label||labelBase(c)||'';
-  inp.addEventListener('change',function(){ var v=inp.value.trim(); editItem(key,c,function(x){ x.label = v===labelBase(c) ? '' : v; }); });
+  inp.addEventListener('change',function(){ var v=inp.value.trim(); editItem(key,c,function(x){ x.label = v===labelBase(c) ? '' : v; }).then(function(ok){ if(!ok) inp.value=it.label||labelBase(c)||''; }); });   // v1.3.3 (bug 06)
   inp.addEventListener('keydown',function(e){ if(e.key==='Enter') inp.blur(); });
   return inp;
 }
@@ -379,7 +392,7 @@ function renderCards(){
     var need=!(it.price||defPrice) || !(it.label||labelBase(c));
     var d=document.createElement('div'); d.className='card pcard'; d.dataset.code=c;
     var k=slideIndex(photos.length,i), cur=photos[k], src=cur?IMGS[c+':'+cur.id]:'';
-    d.innerHTML='<div class="ph">'+(src?'<img alt="'+esc(c)+'" src="'+src+'">':'<div class="noimg"></div>')+'<span class="hint">'+(photos.length>1?'showing '+(k+1)+' of '+photos.length:(photos.length?'1 photo':'loading…'))+'</span></div>'+
+    d.innerHTML='<div class="ph">'+(src?'<img alt="'+esc(c)+'" src="'+src+'">':'<div class="noimg"></div>')+'<span class="hint">'+(photos.length>1?'showing '+(k+1)+' of '+photos.length:(photos.length?'1 photo':(soldN>0?'every photo is a sold-out colour · text card on stream':'loading…')))+'</span></div>'+
       '<div class="info"><div class="top"><span class="slot" style="color:var(--acc)">PICTURE '+(i+1)+'</span><span class="age">on stream '+ago(it.at)+'</span>'+
       (need?'<span class="pill warn">ត្រូវការព័ត៌មាន</span>':'')+(soldOut(it)?'<span class="pill warn">អស់ស្តុក · sold out</span>':'')+(soldN>0?'<span class="pill mute">'+soldN+' sold-out colour'+(soldN>1?'s':'')+' hidden</span>':'')+'</div>'+
       '<div class="row lrow"></div><div class="row crow"><span class="code">'+esc(c)+'</span></div>'+

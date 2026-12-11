@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "VH SHOP · Send to overlay",
-  "version": "1.3.1",
+  "version": "1.3.3",
   "description": "On the Vrich Monitor page: search one code and a card pops up to send it to the VH SHOP stream overlay.",
   "permissions": [
     "storage"
@@ -9,8 +9,7 @@
   "content_scripts": [
     {
       "matches": [
-        "https://*/*",
-        "http://*/*"
+        "https://vhshop.vrich619.com/*"
       ],
       "js": [
         "content.js"
@@ -24,8 +23,7 @@
         "txt.json"
       ],
       "matches": [
-        "https://*/*",
-        "http://*/*"
+        "https://vhshop.vrich619.com/*"
       ]
     }
   ]

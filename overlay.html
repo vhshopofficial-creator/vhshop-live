@@ -282,7 +282,9 @@ function inStockPhotos(photos, it){
     if (!ws.some(function(w){ return known[w]; })) return true;
     return ws.some(function(w){ return inS[w]; });
   });
-  return keep.length ? keep : photos;
+  /* v1.3.3 (bug 12): every photo is of a sold-out colour → none (v1.3.2 brought the sold-out photos back); the card then shows as a
+     text card with the colours still in stock. When the whole code is sold out the photos stay with the អស់ស្តុក tag, as before. */
+  return keep.length ? keep : (soldOut(it) ? photos : []);
 }
 function txtOf(c){ var t=TXT[c]; return t ? {price:t[0], label:t[1], rows:t[2]||[]} : null; }
 /* v1.3: the extension keeps rows/sold in step with Vrich. Every colour sold → អស់ស្តុក (not the old txt colours) */
@@ -300,12 +302,13 @@ function picCardsData(){
   var out=[], asText=[];
   PICS.slice(0,3).forEach(function(it){
     var c=String(it.code).toUpperCase(), r=REC[c], t=txtOf(c);
-    var slides = r && r.photos ? inStockPhotos(r.photos, it).map(function(p){ return {src:IMGS[c+':'+p.id], v:p.v}; }).filter(function(s){ return s.src; }) : [];
+    var inS = r && r.photos ? inStockPhotos(r.photos, it) : [];
+    var slides = inS.map(function(p){ return {src:IMGS[c+':'+p.id], v:p.v}; }).filter(function(s){ return s.src; });
     var label = it.label || (r&&r.desc) || (t&&t.label) || '';
     var price = it.price || (r&&r.price) || (t&&t.price) || '';
     if (!slides.length) {
       // record not loaded yet / no photo: wait for photos if the record says there are some, else show it as a text card
-      if (r && r.photos && r.photos.length) return;
+      if (r && r.photos && r.photos.length && inS.length) return;   // v1.3.3 (bug 12): photos all sold out → text card below, not hidden
       if (r===undefined) return;
       asText.push({code:c, label:label, price:price, rows: stockRows(it,r,t), out: soldOut(it), w: weightLines(it)});
       return;

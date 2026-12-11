@@ -1,4 +1,15 @@
-# VH SHOP live set — v1.3.1
+# VH SHOP live set — v1.3.3
+
+v1.3.3 (11 Dec 2026) — bug fixes only (details: CHANGELOG.md in the handoff zip):
+- **Extension:** after "Firebase busy" (HTTP 429) it really waits 2 minutes · Ctrl+Enter right after changing the search no longer sends the old card ("Not sent: the search changed" → press again) · a new tab with a part search (4D37) no longer cuts the other sizes from the stream · Send writes the picture and text lists together (never in both) · a busy moment with other PCs never overwrites their cards · colour lists aren't saved twice on reload and don't retry non-stop on errors · Refresh stock writes only what changed · stock updates aren't held back by a busy page · runs only on the Vrich Sale page (`vhshop.vrich619.com/sale`).
+- **Host:** a price or label that failed to save goes back to the saved value (no false "price → …$") · Send changes both lists in one step.
+- **Overlay + host:** if every photo of a code is a sold-out colour, the card shows as a text card instead of the sold-out photo.
+- **Prep:** two admins saving at the same time both stay in the list · the List reads each thumbnail once.
+
+v1.3.2 (11 Dec 2026):
+- **Firebase HTTP 429 fixed:** the extension saved the colour list (`vhshop_vc:{CODE}`) of **every code shown on the Vrich page**, from every PC; v1.3 also reset its memory, so every PC re-saved everything. That used up the 20K free writes/day on vhm-catalog (VHM shares it). Now it saves the colour list **only for the code whose card is open**. Prep shows Vrich colours for a code once it has been searched in Vrich at least once.
+- On HTTP 429 (Firebase "too many requests") background saves pause 2 minutes instead of retrying non-stop.
+- Only the extension changed. The web pages are the same as v1.3.1.
 
 v1.3.1 (11 Dec 2026):
 - **Card didn't pop up for big stock (U949):** Vrich writes QTY as `1,554`; the comma made the extension skip the row. Fixed.
@@ -55,7 +66,7 @@ Check it in Chrome first: `overlay.html?bg=dark&fit=1&guides=1` shows it on a da
 3. **Load unpacked** → choose the `extension` folder.
 4. Open the VH SHOP Vrich **Sale** or **Monitor** page. A **VH SHOP** button appears bottom-right.
 
-It only wakes up on pages that show Vrich's stock list; on other websites it does nothing.
+It only wakes up on the Vrich Sale page (`https://vhshop.vrich619.com/sale`) when it shows the stock list; on other websites and other Vrich pages it does nothing.
 Updating later: replace the folder's files, then press ↻ on the extension in `chrome://extensions`.
 
 ## Daily use

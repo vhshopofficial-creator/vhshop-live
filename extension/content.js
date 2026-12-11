@@ -1,10 +1,15 @@
-/* VH SHOP · Send to overlay — Chrome extension (v1.3.1)
+/* VH SHOP · Send to overlay — Chrome extension (v1.3.3)
    Wakes up only on a Vrich page that shows the stock list (.monitor-item rows, same reader as VHM's bookmarklet).
    v1.3: the code typed in the Vrich search wins when the search shows more than one code (4D also shows 14D);
          other matches → pick list · colour names drop product words (POWER BANK សរ → សរ) ·
          stock on stream updates by itself when Vrich numbers change (sold-out colours/sizes leave the card).
    v1.3.1: numbers with commas (QTY 1,554) read again · ⚖ weight boxes on the card (one per size in stock, or one for the item),
            typed by staff, remembered per code in kv/vhshop_w:{CODE}, sent as item.weights {size: text}.
+   v1.3.2: colour lists for Prep (kv/vhshop_vc:{CODE}) are saved only for the code whose card is open, not every code on the page
+           (v1.3 wrote every code from every PC and used up the 20K free writes/day) · on HTTP 429 background saves pause 2 min.
+   v1.3.3: bug fixes only (see CHANGELOG.md, BUG 01–14): 429 pause kept · send checks the search · partial searches never cut stock ·
+           send writes both on-stream docs in one commit · conflict guard never dropped · colour memory waited for · colour retries
+           bounded · Refresh stock skips unchanged docs · runs only on vhshop.vrich619.com/sale · stock pushes not held back by page activity.
    When the Vrich search leaves ONE code on the page (or the code typed exactly), a card pops up:
      photo (if saved on Prep) · price · colours in stock · label + position · Send (Ctrl+Enter, Alt+1..5 = position)
    The VH SHOP button bottom-right opens what is on stream now: remove a card, Refresh stock.
@@ -24,7 +29,12 @@
   var SIZEW = /^(XXS|XS|S|M|L|XL|XXL|XXXL|[2-6]XL|F|FREE|FS|OS|\d{2,3}(\.\d)?(CM)?)$/i;
 
   /* ---------- wake up only on a Vrich stock page ---------- */
-  function looksLikeVrich() { return !!document.querySelector('.monitor-item') || (/vrich/i.test(location.hostname) && !!document.querySelector('tr, .monitor-item')); }
+  /* v1.3.3 (bug 11): only on VH SHOP's Vrich Sale / Monitor page, https://vhshop.vrich619.com/sale (owner, 11 Dec 2026: Monitor is the
+     same page). The manifest loads the script on vhshop.vrich619.com only; the /sale check is made here, each time the page changes,
+     so going from /login to /sale without a reload still wakes it. Any other website or Vrich page is left alone. */
+  var VRICH_HOST = /^vhshop\.vrich619\.com$/i.test(location.hostname);
+  if (!VRICH_HOST) return;
+  function looksLikeVrich() { return VRICH_HOST && /^\/sale(\/|$)/i.test(location.pathname) && (!!document.querySelector('.monitor-item') || !!document.querySelector('tr')); }
   if (looksLikeVrich()) start();
   else {
     var waitObs = new MutationObserver(function () { if (looksLikeVrich()) { waitObs.disconnect(); start(); } });
@@ -56,16 +66,45 @@
         body: JSON.stringify({ fields: { data: { stringValue: JSON.stringify(obj) }, updatedAt: { timestampValue: new Date().toISOString() } } }) })
         .then(function (r) { if (!r.ok) { var e = new Error('HTTP ' + r.status); e.status = r.status; throw e; } });
     }
-    /* read → change → write, but only if nobody (host, another tab/PC) wrote in between; else read again (3 tries, then plain write).
+    /* read → change → write, but only if nobody (host, another tab/PC) wrote in between; else read again.
+       v1.3.3 (bug 05): the updateTime / exists=false guard is never dropped (v1.3.2 did a plain write on the 4th try and could erase
+       another PC's card). After MUT_TRIES tries it stops with an error; nothing is overwritten.
        fn returns false = nothing to change → no write. */
+    var MUT_TRIES = 5;
+    function clash(e) { return !!e && (e.status === 400 || e.status === 409 || e.status === 412); }
+    function retryWait(tries) {
+      if (tries + 1 >= MUT_TRIES) { var e = new Error('another PC or tab kept changing the stream at the same time; nothing was overwritten'); e.status = 409; e.busy = true; return Promise.reject(e); }
+      return new Promise(function (ok) { setTimeout(ok, 150 + Math.random() * 250 * (tries + 1)); });
+    }
     function mutate(k, fn, tries) {
       tries = tries || 0;
       return getDoc(k).then(function (d) {
         var o = d.data || { items: [] }; o.items = o.items || [];
         if (fn(o) === false) return false;
-        var guard = tries < 3;
-        return put(k, o, guard ? d.time : null, guard && !d.time).then(function () { return true; }, function (e) {
-          if (guard && (e.status === 400 || e.status === 409 || e.status === 412)) return mutate(k, fn, tries + 1);
+        return put(k, o, d.time, !d.time).then(function () { return true; }, function (e) {
+          if (clash(e)) return retryWait(tries).then(function () { return mutate(k, fn, tries + 1); });
+          throw e;
+        });
+      });
+    }
+    /* v1.3.3 (bug 04): change BOTH on-stream docs in one Firestore commit (both writes land or neither), with the same guard per doc.
+       Same document format as put(): fields.data = JSON string + fields.updatedAt. fn(pics, text) returns false = no write. */
+    var DOCS = 'projects/vhm-catalog/databases/(default)/documents/kv/';
+    function commit2(list) {
+      var at = new Date().toISOString();
+      return fetch(API.replace(/\/kv\/$/, ':commit') + AK, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ writes: list.map(function (w) {
+          return { update: { name: DOCS + w.k, fields: { data: { stringValue: JSON.stringify(w.o) }, updatedAt: { timestampValue: at } } },
+                   currentDocument: w.time ? { updateTime: w.time } : { exists: false } }; }) }) })
+        .then(function (r) { if (!r.ok) { var e = new Error('HTTP ' + r.status); e.status = r.status; throw e; } });
+    }
+    function mutate2(k1, k2, fn, tries) {
+      tries = tries || 0;
+      return Promise.all([getDoc(k1), getDoc(k2)]).then(function (d) {
+        var a = d[0].data || { items: [] }, b = d[1].data || { items: [] }; a.items = a.items || []; b.items = b.items || [];
+        if (fn(a, b) === false) return false;
+        return commit2([{ k: k1, o: a, time: d[0].time }, { k: k2, o: b, time: d[1].time }]).then(function () { return true; }, function (e) {
+          if (clash(e)) return retryWait(tries).then(function () { return mutate2(k1, k2, fn, tries + 1); });
           throw e;
         });
       });
@@ -163,6 +202,11 @@
         remember(row, m[2], parseInt(m[5], 10), first);
       }
       order.forEach(function (k) { codes[k] = buildCode(k); });
+      /* v1.3.3 (bug 03): a code counts as read in full only when the search is empty or is part of the code itself (4D, D17 → every 4D
+         row shows). 4D37 or a colour search shows only part of it: until the code has been seen in full in this tab, stock updates
+         leave it alone (a fresh tab searching 4D37 used to cut 36/38 off the stream). */
+      var sq = searchText();
+      order.forEach(function (k) { if (!sq || k.indexOf(sq) >= 0) MEM[k].full = true; });
       return { codes: codes, order: order };
     }
 
@@ -324,8 +368,31 @@
 
     /* ---------- send ---------- */
     var sending = false;
+    /* v1.3.3 (bug 02): Ctrl+Enter right after the search changed could send the card still showing (A007 when A008 was typed).
+       Before sending: read the page now if a scan is waiting or the search changed; send only if the card is still for c and fits what
+       is typed (Vrich may still be updating its list). Otherwise nothing is sent and the toast says why. */
+    function matchesSearch(c, s) {
+      if (c.indexOf(s) >= 0 || (s.indexOf(c) === 0 && /^(2[4-9]|3\d|4[0-6])$/.test(s.slice(c.length)))) return true;
+      var m = MEM[c];
+      return !!(m && m.names.some(function (n) { return norm(n.t.join('')).indexOf(s) >= 0 || n.zs.some(function (z) { return (c + z).indexOf(s) >= 0; }); }));
+    }
+    function sendReady(c) {
+      var s = searchText();
+      if (scanT || s !== scanS) { clearTimeout(scanT); scanT = null; scan(); }
+      if (current !== c || dismissed[c] || !page.codes[c]) {
+        toast('warn', 'Not sent: the search changed' + (current && !dismissed[current] && page.codes[current] ? ' — the card now shows ' + current + '. Check it, then press Ctrl+Enter again.' : '. Search the code again.'));
+        return false;
+      }
+      if (s && Date.now() - inputAt < 1500 && !matchesSearch(c, s)) {
+        toast('warn', 'Not sent: Vrich is still updating the search “' + s + '”. Wait a moment, then press Ctrl+Enter again.');
+        scheduleScan();
+        return false;
+      }
+      return true;
+    }
     function send(c) {
       if (sending) return;
+      if (!sendReady(c)) return;
       var e = page.codes[c]; if (!e) return;
       sending = true; var btn = $('send'); if (btn) btn.disabled = true;
       loadIndex().then(function () {
@@ -335,15 +402,26 @@
         var wts = cleanW(c); if (wts) item.weights = wts;
         if (wts || WTS[c]) put(wKey(c), { code: c, w: wts || {}, at: item.at }).catch(function () {});   // remember for next time
         var dropped = null;
-        return mutate('vhshop_overlay_pics', function (o) {
+        /* v1.3.3 (bug 04): one commit for both lists, so a failed second write can't leave the code in both */
+        var both = function (o, t) {
+          dropped = null;
           o.items = o.items.filter(function (x) { return norm(x.code) !== c; });
           if (pic) { o.items.unshift(item); if (o.items.length > 3) dropped = o.items.pop().code; }
-        }).then(function () {
-          return mutate('vhshop_overlay_text', function (o) {
-            o.items = o.items.filter(function (x) { return norm(x.code) !== c; });
-            if (!pic) o.items.unshift(item);
-          });
-        }).then(function () {
+          t.items = t.items.filter(function (x) { return norm(x.code) !== c; });
+          if (!pic) t.items.unshift(item);
+        };
+        /* no answer (network cut) after the commit may still have landed: look before saying "Not sent" */
+        var landed = function (err) {
+          if (err && err.status) throw err;
+          return Promise.all([get('vhshop_overlay_pics'), get('vhshop_overlay_text')]).then(function (r) {
+            var k = pic ? r[0] : r[1], o = pic ? r[1] : r[0];
+            var inK = !!(k && k.items || []).filter(function (x) { return norm(x.code) === c && x.at === item.at; }).length;
+            var inO = !!(o && o.items || []).filter(function (x) { return norm(x.code) === c; }).length;
+            if (inK && !inO) return true;
+            throw err;
+          }, function () { throw err; });
+        };
+        return mutate2('vhshop_overlay_pics', 'vhshop_overlay_text', both).catch(landed).then(function () {
           dismissed[c] = 1; paint();
           var l = lab || base;
           toast(e.rows.length ? 'ok' : 'warn', '✓ ' + c + ' → ' + (pic ? 'picture card' : 'text card') + (l ? ' · ' + l : '') + '.' +
@@ -388,12 +466,25 @@
         $('auto').onchange = function () { autoOn = this.checked; try { chrome.storage.local.set({ vhshopAuto: autoOn }); } catch (e) {} if (autoOn) { SIG = {}; scan(); } };
       });
     }
+    /* v1.3.3 (bug 09): a doc is written only when a card's rows, sold or price really change (no match / no change = no write).
+       (bug 03): a code this tab has only seen part of (search 4D37) is not refreshed — it would cut the other sizes. */
     function refreshStock() {
-      var pg = readPage(), n = 0, gone = [];
-      var upd = function (o) { o.items.forEach(function (x) { var e = pg.codes[norm(x.code)]; if (!e) return; n++; x.rows = e.rows; x.sold = e.sold; x.price = e.price; if (!e.rows.length) gone.push(x.code); }); };
+      var pg = readPage(), n = 0, gone = [], part = [];
+      var upd = function (o) {
+        var ch = false;
+        o.items.forEach(function (x) {
+          var c = norm(x.code), e = pg.codes[c]; if (!e) return;
+          if (!MEM[c] || !MEM[c].full) { if (part.indexOf(x.code) < 0) part.push(x.code); return; }
+          n++; if (!e.rows.length) gone.push(x.code);
+          if (JSON.stringify([x.rows || null, x.sold || null, x.price || null]) === JSON.stringify([e.rows, e.sold, e.price])) return;
+          x.rows = e.rows; x.sold = e.sold; x.price = e.price; ch = true;
+        });
+        return ch;
+      };
       mutate('vhshop_overlay_pics', upd).then(function () { return mutate('vhshop_overlay_text', upd); }).then(function () {
-        toast(gone.length ? 'warn' : 'ok', n ? 'Refreshed ' + n + ' card' + (n > 1 ? 's' : '') + ' from this page.' + (gone.length ? ' Sold out now: ' + gone.join(', ') + '.' : '')
-                                               : 'None of the codes on stream are on this page. Clear the Vrich search to refresh them all.');
+        toast(gone.length || part.length ? 'warn' : 'ok', (n ? 'Refreshed ' + n + ' card' + (n > 1 ? 's' : '') + ' from this page.' + (gone.length ? ' Sold out now: ' + gone.join(', ') + '.' : '')
+                                               : part.length ? '' : 'None of the codes on stream are on this page. Clear the Vrich search to refresh them all.') +
+          (part.length ? (n ? ' ' : '') + 'Not refreshed: ' + part.join(', ') + ' (the Vrich search shows only part of it). Clear the search to refresh it.' : ''));
         openDrawer();
       }).catch(function (e) { toast('bad', 'Not refreshed: ' + e.message); });
     }
@@ -402,30 +493,62 @@
 
     /* ---------- save each code's colour list for the Prep page (only when it changed) ---------- */
     var VCC = {}, vcQ = [], vcBusy = false, vcSaveT = null;
-    /* v1.3: new cache key, so v1.2 colour lists like "BANK សរ" are written fresh */
-    try { chrome.storage.local.get(['vhshopVC2'], function (r) { if (r && r.vhshopVC2) VCC = r.vhshopVC2; }); } catch (e) {}
-    function queueColors(pg) {
-      pg.order.forEach(function (c) {
+    /* v1.3: new cache key, so v1.2 colour lists like "BANK សរ" are written fresh
+       v1.3.3 (bug 07): nothing is queued until this memory has loaded (the first scan ran before it and re-saved known colours).
+       If storage never answers (5 s) or is unavailable, saving goes on without it; a late answer is still merged in. */
+    var vcReady = false, vcWait = null, vcFail = {};
+    function vcLoaded(r) {
+      var m = (r && r.vhshopVC2) || {};
+      Object.keys(m).forEach(function (c) { if (!VCC[c]) VCC[c] = m[c]; });
+      if (vcReady) return; vcReady = true;
+      if (vcWait) { var w = vcWait; vcWait = null; queueColors(w.pg, w.only); }
+    }
+    try { chrome.storage.local.get(['vhshopVC2'], vcLoaded); } catch (e) { setTimeout(vcLoaded, 0); }
+    setTimeout(vcLoaded, 5000);
+    var vcPauseUntil = 0;   // after HTTP 429 (Firebase: too many requests) background saves wait
+    function queueColors(pg, only) {
+      if (!only || !pg.codes[only]) return;
+      if (!vcReady) { vcWait = { pg: pg, only: only }; return; }   // v1.3.3 (bug 07)
+      [only].forEach(function (c) {
+        if (vcFail[c] && vcFail[c].stop) return;   // v1.3.3 (bug 08): no permission / kept failing → not again until the page reloads
         var seen = pg.codes[c].colors.map(function (x) { return x.c; }).filter(Boolean);
         if (!seen.length) return;
         var all = (VCC[c] || []).slice();
         seen.forEach(function (x) { if (all.indexOf(x) < 0) all.push(x); });   // keep colours seen before too
         if (VCC[c] && VCC[c].join('|') === all.join('|')) return;
-        if (!vcQ.some(function (q) { return q.c === c; })) vcQ.push({ c: c, colors: all });
+        var q = vcQ.filter(function (x) { return x.c === c; })[0];
+        if (q) q.colors = all; else vcQ.push({ c: c, colors: all });   // v1.3.3: a waiting save takes the newest list
       });
       pump();
     }
+    /* v1.3.3 (bug 08): HTTP 429 → whole queue pauses 120 s (as v1.3.2). 5xx / no answer → this code waits 5, 10, 20, 40 s, then stops
+       after 5 tries. 400/401/403/404 (no permission, bad request) → not retried. The pending colours stay queued while waiting. */
     function pump() {
       if (vcBusy || !vcQ.length) return;
-      vcBusy = true; var q = vcQ.shift();
+      var f0 = vcFail[vcQ[0].c], wait = Math.max(vcPauseUntil, (f0 && f0.until) || 0) - Date.now();
+      if (wait > 0) { vcBusy = true; setTimeout(function () { vcBusy = false; pump(); }, wait); return; }
+      var q = vcQ.shift();
+      if (VCC[q.c] && VCC[q.c].join('|') === q.colors.join('|')) { setTimeout(pump, 0); return; }   // saved meanwhile (bug 07)
+      vcBusy = true;
       put('vhshop_vc:' + q.c.replace(/\//g, '-'), { code: q.c, colors: q.colors, at: new Date().toISOString() })
-        .then(function () { VCC[q.c] = q.colors; clearTimeout(vcSaveT); vcSaveT = setTimeout(function () { try { chrome.storage.local.set({ vhshopVC2: VCC }); } catch (e) {} }, 1000); })
-        .catch(function () {})
+        .then(function () { delete vcFail[q.c]; VCC[q.c] = q.colors; clearTimeout(vcSaveT); vcSaveT = setTimeout(function () { try { chrome.storage.local.set({ vhshopVC2: VCC }); } catch (e) {} }, 1000); })
+        .catch(function (e) {
+          var st = e && e.status, f = vcFail[q.c] || (vcFail[q.c] = { n: 0, until: 0 });
+          if (st === 429) vcPauseUntil = Date.now() + 120000;
+          else if (st >= 400 && st < 500 && st !== 408) { f.stop = true; return; }
+          else { f.n++; if (f.n >= 5) { f.stop = true; return; } f.until = Date.now() + 5000 * Math.pow(2, f.n - 1); }
+          if (!vcQ.some(function (x) { return x.c === q.c; })) vcQ.unshift(q);
+        })
         .then(function () { vcBusy = false; setTimeout(pump, 150); });
     }
 
     /* ---------- watch the Vrich page ---------- */
-    var scanT = null;
+    var scanT = null, scanS = '', scanFirst = 0, inputAt = 0;
+    /* v1.3.3 (bug 14): the 250 ms wait after page changes can't be pushed back for ever: a scan runs at most 1 s after the first change */
+    function scheduleScan() {
+      var now = Date.now(); if (!scanT) scanFirst = now;
+      clearTimeout(scanT); scanT = setTimeout(scan, Math.max(0, Math.min(250, scanFirst + 1000 - now)));
+    }
     function searchText() {
       if (!searchEl || !document.contains(searchEl)) return '';
       var v = norm(searchEl.value); return /^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(v) ? '' : v;
@@ -441,23 +564,39 @@
       return hit.length === 1 ? hit[0] : null;
     }
     function scan() {
+      clearTimeout(scanT); scanT = null; scanS = searchText();   // v1.3.3 (bugs 02, 14)
       page = readPage();
-      queueColors(page);
       watchStock();
       var one = pickCode();
       if (one !== current) { if (current) delete dismissed[current]; current = one; }
+      queueColors(page, current);
       paint();
       $('pillText').title = page.order.length > 1 && !current ? 'Search one code in Vrich to pop up its card' : '';
     }
 
     /* ---------- stock on stream follows Vrich: when this page's numbers for a code on stream change, its card's colours update ---------- */
     var SIG = {}, pushQ = {}, pushT = null, pushing = false;
+    /* v1.3.3 (bugs 01, 14): one timer. A new change never pushes back a push that is already due (v1.3.2 restarted the 1.5 s on every
+       scan, so a busy page never pushed), and nothing is tried before the pause after an error ends (120 s after HTTP 429, 10 s
+       otherwise) — page changes used to cut the 120 s to 1.5 s. Changes made meanwhile stay queued and go out after the pause. */
+    var pushDue = 0, stockCoolUntil = 0;
+    function schedulePush(ms) {
+      var due = Math.max(Date.now() + ms, stockCoolUntil);
+      if (pushT && pushDue <= due) return;
+      clearTimeout(pushT); pushDue = due;
+      pushT = setTimeout(function () { pushT = null; pushStock(); }, Math.max(0, due - Date.now()));
+    }
     function watchStock() {
-      page.order.forEach(function (c) { var e = page.codes[c], s = JSON.stringify([e.rows, e.sold]); if (SIG[c] !== s) { SIG[c] = s; if (autoOn) pushQ[c] = 1; } });
-      if (autoOn && Object.keys(pushQ).length) { clearTimeout(pushT); pushT = setTimeout(pushStock, 1500); }
+      var changed = false;
+      page.order.forEach(function (c) {
+        var e = page.codes[c], full = !!(MEM[c] && MEM[c].full), s = JSON.stringify([e.rows, e.sold, full]);   // bug 03: part-seen codes wait
+        if (SIG[c] !== s) { SIG[c] = s; if (autoOn && full) { pushQ[c] = 1; changed = true; } }
+      });
+      if (autoOn && changed) schedulePush(1500);
     }
     function pushStock() {
-      if (pushing) { clearTimeout(pushT); pushT = setTimeout(pushStock, 1000); return; }
+      if (pushing) { schedulePush(1000); return; }
+      if (Date.now() < stockCoolUntil) { schedulePush(0); return; }
       var codes = Object.keys(pushQ); pushQ = {};
       if (!codes.length || !autoOn) return;
       pushing = true; var news = {};
@@ -465,7 +604,7 @@
         var hit = false;
         o.items.forEach(function (x) {
           var c = norm(x.code); if (codes.indexOf(c) < 0) return;
-          var e = buildCode(c); if (!e) return;
+          var e = buildCode(c); if (!e || !MEM[c].full) return;
           if (JSON.stringify([x.rows || null, x.sold || null]) === JSON.stringify([e.rows, e.sold])) return;
           x.rows = e.rows; x.sold = e.sold; x.stockAt = new Date().toISOString(); hit = true;
           news[c] = e.rows.length ? e.rows.join(' / ') : 'អស់ស្តុក · sold out';
@@ -480,18 +619,19 @@
         if (drawerOpen) openDrawer(); else refreshPill();
       }).catch(function (err) {
         codes.forEach(function (c) { pushQ[c] = 1; });
-        toast('bad', 'Stock on stream not updated: ' + err.message + '. Trying again in 10 s.');
-        clearTimeout(pushT); pushT = setTimeout(pushStock, 10000);
+        var busy = err && /429/.test(err.message), sec = busy ? 120 : 10;
+        toast('bad', 'Stock on stream not updated: ' + err.message + (busy ? ' (Firebase busy)' : '') + '. Trying again in ' + sec + ' s.');
+        stockCoolUntil = Date.now() + sec * 1000; clearTimeout(pushT); pushT = null; schedulePush(0);
       }).then(function () { pushing = false; });
     }
     new MutationObserver(function (muts) {
       for (var i = 0; i < muts.length; i++) if (host.contains(muts[i].target) || muts[i].target === host) return;
-      clearTimeout(scanT); scanT = setTimeout(scan, 250);
+      scheduleScan();
     }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'hide'], characterData: true });
     document.addEventListener('input', function (ev) {
       var t = ev.target;
-      if (t && t.tagName === 'INPUT' && !host.contains(t) && /^(text|search|)$/i.test(t.type || '')) { searchEl = t; picked = null; }   // the Vrich search box
-      clearTimeout(scanT); scanT = setTimeout(scan, 250);
+      if (t && t.tagName === 'INPUT' && !host.contains(t) && /^(text|search|)$/i.test(t.type || '')) { searchEl = t; picked = null; inputAt = Date.now(); }   // the Vrich search box
+      scheduleScan();
     }, true);
     searchEl = Array.prototype.filter.call(document.querySelectorAll('input[type=search],input[type=text],input:not([type])'), function (i) {
       return /search|ស្វែងរក|code/i.test((i.placeholder || '') + ' ' + (i.name || '') + ' ' + (i.id || '') + ' ' + (i.className || ''));

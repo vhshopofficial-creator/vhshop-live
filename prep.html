@@ -664,10 +664,30 @@ function save(next,force){
   .catch(function(err){ say('bad','Not saved: '+err.message+'. Nothing is lost on this screen; check the internet and press Save again.',true); })
   .then(function(){ busy=false; setBusy(false); });
 }
-function updateIndex(fn){
-  return store.get('vhshop_index').then(function(d){
+/* v1.3.3 (bug 13): the list index is written only if nobody saved it since it was read (Firestore updateTime check); on a clash it is
+   read again and the change done again (5 tries), so two admins saving at once both stay in the list. Same for delete. */
+function updateIndex(fn,tries){
+  if(DEMO) return store.get('vhshop_index').then(function(d){
     var ix=(d&&d.codes)||{}; fn(ix); INDEX=ix; renderListCount();
     return store.put('vhshop_index',{codes:ix,updatedAt:new Date().toISOString()});
+  });
+  tries=tries||0;
+  var k='vhshop_index';
+  return fetch(API+encodeURIComponent(k)+AK).then(function(r){
+    if(r.status===404) return {d:null,time:null};
+    if(!r.ok) throw new Error('read '+k+': HTTP '+r.status);
+    return r.json().then(function(j){ var v=j&&j.fields&&j.fields.data&&j.fields.data.stringValue, d=null; try{ d=v?JSON.parse(v):null; }catch(e){} return {d:d,time:(j&&j.updateTime)||null}; });
+  }).then(function(x){
+    var ix=(x.d&&x.d.codes)||{}; fn(ix); INDEX=ix; renderListCount();
+    var pre=x.time?'&currentDocument.updateTime='+encodeURIComponent(x.time):'&currentDocument.exists=false';
+    return fetch(API+encodeURIComponent(k)+AK+pre,{method:'PATCH',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({fields:{data:{stringValue:JSON.stringify({codes:ix,updatedAt:new Date().toISOString()})},updatedAt:{timestampValue:new Date().toISOString()}}})
+    }).then(function(r){
+      if(r.ok) return;
+      var clash=r.status===400||r.status===409||r.status===412;
+      if(clash && tries<4) return new Promise(function(ok){ setTimeout(ok,150+Math.random()*300*(tries+1)); }).then(function(){ return updateIndex(fn,tries+1); });
+      throw new Error('save '+k+': HTTP '+r.status+(r.status===403?' (Firestore rules blocked it)':'')+(clash?' (another admin kept saving the list at the same time; press Save again)':''));
+    });
   });
 }
 function setBusy(on,text){
@@ -732,12 +752,17 @@ function renderList(){
     showTab('prep'); loadCode(c); }; });
   loadThumbs();
 }
+/* v1.3.3 (bug 10): each photo is read once even when the list is drawn again while loading (thumbWait = reads in flight, thumbs =
+   done); slots of an old drawing are skipped, and a photo that arrives fills the slot in the list on screen now */
+var thumbWait={};
 function loadThumbs(){
   var slots=[].slice.call(document.querySelectorAll('#rows .noimg')).slice(0,40);
   slots.reduce(function(chain,el){
     return chain.then(function(){
+      if(!document.contains(el)) return;
       var tk=el.getAttribute('data-thumb'), i=tk.lastIndexOf(':'), c=tk.slice(0,i), id=tk.slice(i+1);
-      return store.get(keyImg(c,id)).then(function(im){ if(im&&im.img){ thumbs[tk]=im.img; var img=document.createElement('img'); img.alt=''; img.src=im.img; el.replaceWith(img); } }).catch(function(){});
+      var got=thumbs[tk] ? Promise.resolve({img:thumbs[tk]}) : (thumbWait[tk] || (thumbWait[tk]=store.get(keyImg(c,id)).then(function(im){ delete thumbWait[tk]; if(im&&im.img) thumbs[tk]=im.img; return im; },function(e){ delete thumbWait[tk]; throw e; })));
+      return got.then(function(im){ if(im&&im.img){ [].forEach.call(document.querySelectorAll('#rows .noimg'),function(s){ if(s.getAttribute('data-thumb')!==tk) return; var img=document.createElement('img'); img.alt=''; img.src=im.img; s.replaceWith(img); }); } }).catch(function(){});
     });
   },Promise.resolve());
 }
