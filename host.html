@@ -158,6 +158,7 @@
         <span class="hint">Tint (see-through)</span><div class="row" id="tintRow"></div>
         <span class="hint">Card size</span><div class="row" id="sizeRow"></div>
         <span class="hint">Banner size (top)</span><div class="row" id="bnRow"></div>
+        <span class="hint">Banner size (bottom) · Off removes it</span><div class="row" id="ftRow"></div>
         <span class="hint">Slide motion</span><div class="row" id="motionRow"></div>
         <span class="hint">Seconds per colour</span><div class="row" id="secRow"></div>
       </div>
@@ -175,7 +176,7 @@ var POS_COLOR = {auto:'#F08DB0','លើខ្លួន':'#7FB2FF','លើដៃ'
 var CLOTH = ['អាវ','ខោ','សំពត់','រ៉ូប','ឈុត','អៀម'];
 var THEMES = [['royal','Royal Wine',['#7b2c49','#fff8f4','#e8c98f']],['rose','Rose Garden',['#f6dcd9','#a8536d','#fff6f3']],['ivory','Ivory Soft',['#fbf3ee','#a0606a','#fff']],
   ['blush','Blush Ribbon',['#fde7e6','#c0485a','#fff']],['mauve','Mauve Tabs',['#f6e2e6','#a8647a','#fff']],['mocha','Mocha',['#6e4b40','#f4e3d2','#c9a891']],['classic','Classic (now)',['#5a321f','#46463e','#f0a73a']]];
-var DEF = { theme:'royal', tint:1, size:1, bnSize:1, motion:'slide', sec:3, banner:'promo',
+var DEF = { theme:'royal', tint:1, size:1, bnSize:1, ftSize:1, motion:'slide', sec:3, banner:'promo',
   titles:{ promo:['ការបញ្ចុះតម្លៃពិសេសមកដល់ហើយ!','មានតែនៅក្នុងការឡាយតែប៉ុណ្ណោះ'], normal:['សូមស្វាគមន៍មកកាន់ VH Shop','ទំនិញថ្មីៗ តម្លៃពិសេស រៀងរាល់ថ្ងៃ'] },
   badge:{ t:'សេវាដឹក', p:'1$', s:'ទូទាំងខេត្ត/ក្រុង' } };
 
@@ -262,6 +263,7 @@ function inStockPhotos(photos, it){   // same rule as the overlay: hide photos o
   var keep=photos.filter(function(p){ var ws=words(p.v); if(!ws.length) return true; if(!ws.some(function(w){ return known[w]; })) return true; return ws.some(function(w){ return inS[w]; }); });
   return keep.length?keep:photos;
 }
+function soldOut(it){ return !!(it && Array.isArray(it.sold) && Array.isArray(it.rows) && !it.rows.length); }   // v1.3: every colour sold on Vrich
 function labelBase(c){ var ix=INDEX[c], t=TXT[c]; return (ix&&ix.desc)||(t&&t[1])||''; }
 function hasPhotos(c){ var ix=INDEX[c]; return !!(ix && ix.n>0); }
 function sendCode(raw){
@@ -378,7 +380,7 @@ function renderCards(){
     var k=slideIndex(photos.length,i), cur=photos[k], src=cur?IMGS[c+':'+cur.id]:'';
     d.innerHTML='<div class="ph">'+(src?'<img alt="'+esc(c)+'" src="'+src+'">':'<div class="noimg"></div>')+'<span class="hint">'+(photos.length>1?'showing '+(k+1)+' of '+photos.length:(photos.length?'1 photo':'loading…'))+'</span></div>'+
       '<div class="info"><div class="top"><span class="slot" style="color:var(--acc)">PICTURE '+(i+1)+'</span><span class="age">on stream '+ago(it.at)+'</span>'+
-      (need?'<span class="pill warn">ត្រូវការព័ត៌មាន</span>':'')+(soldN>0?'<span class="pill mute">'+soldN+' sold-out colour'+(soldN>1?'s':'')+' hidden</span>':'')+'</div>'+
+      (need?'<span class="pill warn">ត្រូវការព័ត៌មាន</span>':'')+(soldOut(it)?'<span class="pill warn">អស់ស្តុក · sold out</span>':'')+(soldN>0?'<span class="pill mute">'+soldN+' sold-out colour'+(soldN>1?'s':'')+' hidden</span>':'')+'</div>'+
       '<div class="row lrow"></div><div class="row crow"><span class="code">'+esc(c)+'</span></div>'+
       '<div class="vchips">'+photos.map(function(p,j){ return '<span class="vchip'+(j===k?' on':'')+'">'+esc(p.v||'(no name)')+'</span>'; }).join('')+'</div></div>';
     d.querySelector('.top').appendChild(xBtn(function(){ removeItem('vhshop_overlay_pics',c); },c));
@@ -391,11 +393,11 @@ function renderCards(){
   if(!TEXTS.length){ tb.innerHTML='<div class="empty">No text cards on stream.</div>'; return; }
   var grid=document.createElement('div'); grid.className='tgrid'; tb.appendChild(grid);
   TEXTS.forEach(function(it){
-    var c=norm(it.code), t=TXT[c], rows=(it.rows&&it.rows.length?it.rows:(t&&t[2]))||[], defPrice=(t&&t[0])||'';
+    var c=norm(it.code), t=TXT[c], out=soldOut(it), rows=out?['អស់ស្តុក · sold out']:(it.rows&&it.rows.length?it.rows:(t&&t[2]))||[], defPrice=(t&&t[0])||'';
     var d=document.createElement('div'); d.className='card tcard'+(HIDDEN.indexOf(c)>=0?' gone':''); d.dataset.code=c;
     d.innerHTML='<div class="top"><span class="slot" style="color:var(--blue)">TEXT</span><span class="age">'+ago(it.at)+'</span>'+
       (HIDDEN.indexOf(c)>=0?'<span class="pill mute">hidden on stream · no room</span>':'')+
-      (!t&&!it.label&&!it.price?'<span class="pill warn">គ្មានរូប · no info</span>':'')+'</div>'+
+      (!t&&!it.label&&!it.price?'<span class="pill warn">គ្មានរូប · no info</span>':'')+(out?'<span class="pill warn">អស់ស្តុក · sold out</span>':'')+'</div>'+
       '<div class="row crow"><span class="code">'+esc(c)+'</span></div><div class="row lrow"></div>'+
       '<div class="rows'+(rows.length>6?' two':'')+'">'+rows.map(function(r){ return '<div>'+esc(r)+'</div>'; }).join('')+'</div>'+
       (rows.length>6?'<span class="hint">'+rows.length+' rows → 2 columns on stream</span>':'');
@@ -442,7 +444,8 @@ function renderSettings(){
     b.onclick=function(){ S.theme=t[0]; renderSettings(); saveSettings(true); }; tb.appendChild(b); });
   segRow('tintRow',[1,.85,.7,.55],'tint',function(v){ return Math.round(v*100)+'%'; });
   segRow('sizeRow',[1,.9,.8],'size',function(v){ return Math.round(v*100)+'%'; });
-  segRow('bnRow',[1,.9,.8,.7],'bnSize',function(v){ return Math.round(v*100)+'%'; });
+  segRow('bnRow',[1,.9,.8,.7,.6,.5],'bnSize',function(v){ return Math.round(v*100)+'%'; });
+  segRow('ftRow',[1,.75,.5,0],'ftSize',function(v){ return v?Math.round(v*100)+'%':'Off'; });
   segRow('motionRow',['slide','fade','zoom'],'motion',function(v){ return v.charAt(0).toUpperCase()+v.slice(1); });
   segRow('secRow',[2,3,4,5],'sec',function(v){ return v+' s'; });
 }

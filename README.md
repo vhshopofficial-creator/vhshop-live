@@ -1,4 +1,11 @@
-# VH SHOP live set — v1.2
+# VH SHOP live set — v1.3
+
+v1.3 (10 Dec 2026):
+- **Shoes / any code whose search also shows other codes:** typing `4D` in Vrich shows 4D and 14D. The card now opens for the code typed exactly (4D), with an **Also on this page** button for the others. `4D37` opens 4D. If nothing matches exactly (e.g. `D3`), a pick list shows the codes.
+- **Stock on stream updates by itself:** when the Vrich page's numbers change (a sale), every card on stream for that code updates within ~2 s: sold-out colours/sizes leave the card, picture cards stop showing their photos. Every colour sold → the card shows **អស់ស្តុក** (overlay + host). Switch: VH SHOP button → "Update stock on stream by itself". Only codes shown on that Vrich page update — keep one Vrich tab with an empty search to follow everything. A search that shows part of a code (4D37) never drops the other sizes.
+- **Colour names:** product words in English are dropped (`X847 POWER BANK សរ` → `សរ`, was `BANK សរ`).
+- Writes check that nobody (host, another tab/PC) wrote in between, so a card just sent is never lost.
+- **Banners:** Host → Look → **Banner size (top)** now goes down to 50%; new **Banner size (bottom)** 100% / 75% / 50% / **Off**. With the bottom one smaller or off, the picture cards move down to use the space.
 
 v1.2: the extension saves every code's colour list from Vrich (`vhshop_vc:{CODE}`) whenever the code shows on the Sale/Monitor page. Prep shows those colours to pick from, marks each photo ✓ connected / ⚠ not a Vrich colour, and warns before saving if a photo won't connect to stock.
 
@@ -62,7 +69,7 @@ Rules: code with photos (saved on Prep) → picture card (max 3, newest on top, 
 - `vhshop_index` `{codes:{CODE:{price,desc,n,status,thumb,updatedAt}}}` — Prep
 - `vhshop_overlay_pics` `{items:[{code,label,price,rows,at}]}` — host + extension
 - `vhshop_overlay_text` `{items:[{code,label,price,rows,at}]}` — host + extension
-- `vhshop_settings` `{theme,tint,size,bnSize,motion,sec,banner,titles,badge}` — host
+- `vhshop_settings` `{theme,tint,size,bnSize,ftSize,motion,sec,banner,titles,badge}` — host
 - `vhshop_vc:{CODE}` `{code, colors:[...], at}` — colours seen on Vrich — extension (read by Prep)
 - `vhshop_host_notes` `{notes:{CODE:text}}` — host
 

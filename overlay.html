@@ -50,7 +50,7 @@ body.dark #stage{background:linear-gradient(170deg,#5b4a50,#2c2226 60%,#1b1417)}
 .bn .badge .t{font:600 29px/1.3 'Kantumruy Pro'}
 .bn .badge .p{font:italic 800 80px/1 'Playfair Display',serif;margin-top:2px;white-space:nowrap}
 .bn .badge .s{font:500 15px 'Kantumruy Pro';opacity:.8;margin-top:4px}
-.foot{position:absolute;left:0;right:0;bottom:0;height:150px;pointer-events:none}
+.foot{position:absolute;left:0;right:0;bottom:0;height:calc(150px*var(--ft,1));pointer-events:none}
 .foot svg{width:100%;height:100%}
 
 /* text column */
@@ -82,7 +82,7 @@ body.dark #stage{background:linear-gradient(170deg,#5b4a50,#2c2226 60%,#1b1417)}
 .guide span{position:absolute;bottom:30px;left:6px;background:rgba(255,40,80,.9);color:#fff;font:700 22px Poppins;padding:2px 10px;border-radius:6px;white-space:nowrap}
 
 /* picture cards */
-.pcol{position:absolute;right:calc(26px / var(--size,1));bottom:calc(140px / var(--size,1));width:470px;display:flex;flex-direction:column;gap:14px}
+.pcol{position:absolute;right:calc(26px / var(--size,1));bottom:calc((20px + 120px * var(--ft,1)) / var(--size,1));width:470px;display:flex;flex-direction:column;gap:14px}
 .pcol.none{display:none}
 .pgh{display:none}
 .pc{height:220px;border-radius:22px;display:flex;gap:16px;padding:12px;--bgv:var(--cardBg);color:var(--cardInk);border:2.5px solid var(--frame);box-shadow:0 8px 22px rgba(60,10,30,.22)}
@@ -91,6 +91,8 @@ body.dark #stage{background:linear-gradient(170deg,#5b4a50,#2c2226 60%,#1b1417)}
 .dots{position:absolute;left:0;right:0;bottom:8px;display:flex;justify-content:center;gap:6px;z-index:3}
 .dots b{width:9px;height:9px;border-radius:50%;background:rgba(255,255,255,.55);box-shadow:0 0 3px rgba(0,0,0,.4);transition:all .4s}
 .dots b.on{background:#fff;width:22px;border-radius:6px}
+.soldtag{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%) rotate(-8deg);z-index:4;text-align:center;background:rgba(200,24,48,.92);color:#fff;font:700 34px/1.5 'Kantumruy Pro';box-shadow:0 4px 12px rgba(0,0,0,.3)}
+.tc-r.so{color:#c81830;font-weight:700}
 .inf{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-width:0}
 .inf .lb{font:600 26px/1.4 'Kantumruy Pro';padding:1px 0;color:var(--lblInk);white-space:nowrap;max-width:100%}
 .inf .cd{white-space:nowrap;font:700 50px/1 var(--num);letter-spacing:.5px}
@@ -182,7 +184,7 @@ if (/[?&]bg=dark/.test(Q) || DEMO || PREVIEW) document.body.classList.add('dark'
 var FIT = /[?&]fit=1/.test(Q) || PREVIEW;
 var GUIDES = /[?&]guides=1/.test(Q);
 
-var DEF = { theme:'royal', tint:1, size:1, bnSize:1, motion:'slide', sec:3, banner:'promo',
+var DEF = { theme:'royal', tint:1, size:1, bnSize:1, ftSize:1, motion:'slide', sec:3, banner:'promo',
   titles:{ promo:['ការបញ្ចុះតម្លៃពិសេសមកដល់ហើយ!','មានតែនៅក្នុងការឡាយតែប៉ុណ្ណោះ'], normal:['សូមស្វាគមន៍មកកាន់ VH Shop','ទំនិញថ្មីៗ តម្លៃពិសេស រៀងរាល់ថ្ងៃ'] },
   badge:{ t:'សេវាដឹក', p:'1$', s:'ទូទាំងខេត្ត/ក្រុង' } };
 var THEMES = ['royal','rose','ivory','blush','mauve','mocha','classic'];
@@ -225,7 +227,8 @@ function setSettings(d){
   S.titles = Object.assign({}, DEF.titles, d && d.titles || {});
   S.badge  = Object.assign({}, DEF.badge,  d && d.badge  || {});
   if (THEMES.indexOf(S.theme)<0) S.theme='royal';
-  S.tint=Math.max(.4,Math.min(1,+S.tint||1)); S.bnSize=Math.max(.6,Math.min(1,+S.bnSize||1)); S.size=Math.max(.7,Math.min(1,+S.size||1)); S.sec=Math.max(2,Math.min(6,+S.sec||3));
+  /* ftSize = bottom banner size, 0 = off (v1.3) */
+  S.tint=Math.max(.4,Math.min(1,+S.tint||1)); S.bnSize=Math.max(.5,Math.min(1,+S.bnSize||1)); S.ftSize=isFinite(parseFloat(S.ftSize))?Math.max(0,Math.min(1,+S.ftSize)):1; S.size=Math.max(.7,Math.min(1,+S.size||1)); S.sec=Math.max(2,Math.min(6,+S.sec||3));
   rerender();
 }
 var db=null, kv=null;
@@ -279,6 +282,9 @@ function inStockPhotos(photos, it){
   return keep.length ? keep : photos;
 }
 function txtOf(c){ var t=TXT[c]; return t ? {price:t[0], label:t[1], rows:t[2]||[]} : null; }
+/* v1.3: the extension keeps rows/sold in step with Vrich. Every colour sold → អស់ស្តុក (not the old txt colours) */
+function soldOut(it){ return !!(it && Array.isArray(it.sold) && Array.isArray(it.rows) && !it.rows.length); }
+function stockRows(it,r,t){ if (soldOut(it)) return []; return (it.rows&&it.rows.length?it.rows:((r&&r.rows)||(t&&t.rows))) || []; }
 function picCardsData(){
   var out=[], asText=[];
   PICS.slice(0,3).forEach(function(it){
@@ -290,17 +296,17 @@ function picCardsData(){
       // record not loaded yet / no photo: wait for photos if the record says there are some, else show it as a text card
       if (r && r.photos && r.photos.length) return;
       if (r===undefined) return;
-      asText.push({code:c, label:label, price:price, rows: it.rows || (r&&r.rows) || (t&&t.rows) || []});
+      asText.push({code:c, label:label, price:price, rows: stockRows(it,r,t), out: soldOut(it)});
       return;
     }
-    out.push({code:c, label:label, price:price, prefix:(r&&r.prefix)||'auto', slides:slides});
+    out.push({code:c, label:label, price:price, prefix:(r&&r.prefix)||'auto', slides:slides, out: soldOut(it)});
   });
   return {pics:out, asText:asText};
 }
 function textCardsData(extra){
   var list = TEXTS.map(function(it){
     var c=String(it.code).toUpperCase(), t=txtOf(c);
-    return {code:c, label: it.label || (t&&t.label) || '', price: it.price || (t&&t.price) || '', rows: (it.rows&&it.rows.length?it.rows:(t&&t.rows)) || []};
+    return {code:c, label: it.label || (t&&t.label) || '', price: it.price || (t&&t.price) || '', rows: stockRows(it,null,t), out: soldOut(it)};
   });
   list = extra.concat(list);       // newest first
   return list.reverse();            // on stream: oldest at the top, newest at the bottom (oldest hides first)
@@ -340,7 +346,7 @@ function textCardHtml(e){
   var rows=(e.rows||[]).filter(function(r){ return String(r).trim(); });
   return '<div class="tc" data-code="'+esc(e.code)+'"><div class="tc-h"><span class="ic">'+iconFor(e.label)+'</span><span>'+esc(e.label)+'</span></div>'+
     '<div class="tc-m"><span class="c">'+esc(e.code)+'</span>'+(e.price?'<span class="sep"> : </span><span class="p">'+esc(money(e.price))+'</span>':'')+'</div>'+
-    '<div class="tc-rows'+(rows.length>6?' two':'')+'">'+rows.map(rowHtml).join('')+'</div></div>';
+    '<div class="tc-rows'+(rows.length>6?' two':'')+'">'+(e.out?'<div class="tc-r so">អស់ស្តុក</div>':rows.map(rowHtml).join(''))+'</div></div>';
 }
 function varHtml(v,prefix){
   v=String(v||'').trim(); if(!v) return '';
@@ -349,7 +355,7 @@ function varHtml(v,prefix){
 }
 function picCardHtml(p,i){
   var dots = p.slides.length>1 ? '<div class="dots">'+p.slides.map(function(_,j){ return '<b'+(j?'':' class="on"')+'></b>'; }).join('')+'</div>' : '';
-  return '<div class="pc" data-i="'+i+'" data-code="'+esc(p.code)+'"><div class="ph"><img alt="" src="'+p.slides[0].src+'">'+dots+'</div>'+
+  return '<div class="pc" data-i="'+i+'" data-code="'+esc(p.code)+'"><div class="ph"><img alt="" src="'+p.slides[0].src+'">'+dots+(p.out?'<div class="soldtag">អស់ស្តុក</div>':'')+'</div>'+
     '<div class="inf"><div class="lb">'+esc(p.label)+'</div><div class="cd">'+esc(p.code)+'</div>'+(p.price?'<div class="pr">'+esc(money(p.price))+'</div>':'')+
     '<div class="col"><span>'+varHtml(p.slides[0].v,p.prefix)+'</span></div></div></div>';
 }
@@ -359,16 +365,16 @@ var CUR={pics:[]}, timers=[], pending=false, lastSig='';
 function rerender(){ if(pending) return; pending=true; setTimeout(function(){ pending=false; render(); }, 120); }
 function render(){
   var pd=picCardsData(), texts=textCardsData(pd.asText);
-  var sig=JSON.stringify([S,pd.pics.map(function(p){ return [p.code,p.label,p.price,p.prefix,p.slides.length,p.slides.map(function(s){return s.v;})]; }),texts]);
+  var sig=JSON.stringify([S,pd.pics.map(function(p){ return [p.code,p.label,p.price,p.prefix,p.out,p.slides.length,p.slides.map(function(s){return s.v;})]; }),texts]);
   if (sig===lastSig) return; lastSig=sig;
   CUR.pics=pd.pics;
   var st=document.getElementById('stage');
   st.className='t-'+S.theme+(S.tint<1?' tinted':'');
-  st.style.setProperty('--tint',S.tint); st.style.setProperty('--size',S.size); st.style.setProperty('--bn',S.bnSize);
+  st.style.setProperty('--tint',S.tint); st.style.setProperty('--size',S.size); st.style.setProperty('--bn',S.bnSize); st.style.setProperty('--ft',S.ftSize);
   document.getElementById('ov').innerHTML = bannerHtml()+
     '<div class="tcol">'+texts.map(textCardHtml).join('')+'</div>'+
     '<div class="pcol'+(pd.pics.length?'':' none')+'"><div class="pgh">'+ICONS.bag+'ផលិតផលពិសេស</div>'+pd.pics.map(picCardHtml).join('')+'</div>'+
-    footSVG(S.theme)+
+    (S.ftSize>0?footSVG(S.theme):'')+
     (GUIDES?'<div class="guide" style="left:720px"><span>2/6</span></div><div class="guide" style="left:540px"><span>3/6</span></div>':'');
   layoutFix(); startSlides();
   if (document.fonts && document.fonts.status!=='loaded') document.fonts.ready.then(function(){ layoutFix(); });
@@ -438,7 +444,7 @@ function layoutFix(){
     var sc=scaleNow();
     while (cards.length>1 && tcol.getBoundingClientRect().bottom > pcol.getBoundingClientRect().top - 10*sc){ cards.shift().classList.add('gone'); }
   } else if (tcol){
-    var limit=document.getElementById('stage').getBoundingClientRect().bottom - 150*scaleNow();
+    var limit=document.getElementById('stage').getBoundingClientRect().bottom - (20+130*S.ftSize)*scaleNow();
     while (cards.length>1 && tcol.getBoundingClientRect().bottom > limit){ cards.shift().classList.add('gone'); }
   }
   // the host screen reads which text cards are hidden
