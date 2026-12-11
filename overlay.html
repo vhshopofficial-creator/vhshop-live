@@ -93,6 +93,9 @@ body.dark #stage{background:linear-gradient(170deg,#5b4a50,#2c2226 60%,#1b1417)}
 .dots b.on{background:#fff;width:22px;border-radius:6px}
 .soldtag{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%) rotate(-8deg);z-index:4;text-align:center;background:rgba(200,24,48,.92);color:#fff;font:700 34px/1.5 'Kantumruy Pro';box-shadow:0 4px 12px rgba(0,0,0,.3)}
 .tc-r.so{color:#c81830;font-weight:700}
+.tc-r.tc-w{font-size:25px;opacity:.95}
+.wtag{position:absolute;left:6px;right:6px;top:6px;z-index:4;display:flex;flex-direction:column;gap:3px;align-items:flex-start}
+.wtag span{background:rgba(20,10,14,.72);color:#fff;font:700 19px/1.3 'Kantumruy Pro',Poppins,sans-serif;padding:1px 8px;border-radius:8px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .inf{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-width:0}
 .inf .lb{font:600 26px/1.4 'Kantumruy Pro';padding:1px 0;color:var(--lblInk);white-space:nowrap;max-width:100%}
 .inf .cd{white-space:nowrap;font:700 50px/1 var(--num);letter-spacing:.5px}
@@ -284,6 +287,14 @@ function inStockPhotos(photos, it){
 function txtOf(c){ var t=TXT[c]; return t ? {price:t[0], label:t[1], rows:t[2]||[]} : null; }
 /* v1.3: the extension keeps rows/sold in step with Vrich. Every colour sold → អស់ស្តុក (not the old txt colours) */
 function soldOut(it){ return !!(it && Array.isArray(it.sold) && Array.isArray(it.rows) && !it.rows.length); }
+/* v1.3.1: ⚖ weights typed on the extension card {size: text} ('' = whole item); sizes sold out on Vrich are left off */
+function weightLines(it){
+  var w = it && it.weights; if (!w || soldOut(it)) return [];
+  var stock = null;
+  if (Array.isArray(it.rows) && Array.isArray(it.sold)) { stock={}; it.rows.forEach(function(r){ String(r).split(/\s+/).forEach(function(x){ stock[x.toUpperCase()]=1; }); }); }
+  return Object.keys(w).filter(function(z){ return String(w[z]||'').trim() && (!z || !stock || stock[z.toUpperCase()]); })
+    .map(function(z){ return (z ? z+' · ' : '')+String(w[z]).trim(); });
+}
 function stockRows(it,r,t){ if (soldOut(it)) return []; return (it.rows&&it.rows.length?it.rows:((r&&r.rows)||(t&&t.rows))) || []; }
 function picCardsData(){
   var out=[], asText=[];
@@ -296,17 +307,17 @@ function picCardsData(){
       // record not loaded yet / no photo: wait for photos if the record says there are some, else show it as a text card
       if (r && r.photos && r.photos.length) return;
       if (r===undefined) return;
-      asText.push({code:c, label:label, price:price, rows: stockRows(it,r,t), out: soldOut(it)});
+      asText.push({code:c, label:label, price:price, rows: stockRows(it,r,t), out: soldOut(it), w: weightLines(it)});
       return;
     }
-    out.push({code:c, label:label, price:price, prefix:(r&&r.prefix)||'auto', slides:slides, out: soldOut(it)});
+    out.push({code:c, label:label, price:price, prefix:(r&&r.prefix)||'auto', slides:slides, out: soldOut(it), w: weightLines(it)});
   });
   return {pics:out, asText:asText};
 }
 function textCardsData(extra){
   var list = TEXTS.map(function(it){
     var c=String(it.code).toUpperCase(), t=txtOf(c);
-    return {code:c, label: it.label || (t&&t.label) || '', price: it.price || (t&&t.price) || '', rows: stockRows(it,null,t), out: soldOut(it)};
+    return {code:c, label: it.label || (t&&t.label) || '', price: it.price || (t&&t.price) || '', rows: stockRows(it,null,t), out: soldOut(it), w: weightLines(it)};
   });
   list = extra.concat(list);       // newest first
   return list.reverse();            // on stream: oldest at the top, newest at the bottom (oldest hides first)
@@ -346,7 +357,7 @@ function textCardHtml(e){
   var rows=(e.rows||[]).filter(function(r){ return String(r).trim(); });
   return '<div class="tc" data-code="'+esc(e.code)+'"><div class="tc-h"><span class="ic">'+iconFor(e.label)+'</span><span>'+esc(e.label)+'</span></div>'+
     '<div class="tc-m"><span class="c">'+esc(e.code)+'</span>'+(e.price?'<span class="sep"> : </span><span class="p">'+esc(money(e.price))+'</span>':'')+'</div>'+
-    '<div class="tc-rows'+(rows.length>6?' two':'')+'">'+(e.out?'<div class="tc-r so">អស់ស្តុក</div>':rows.map(rowHtml).join(''))+'</div></div>';
+    '<div class="tc-rows'+(rows.length>6?' two':'')+'">'+(e.out?'<div class="tc-r so">អស់ស្តុក</div>':rows.map(rowHtml).join(''))+(e.w||[]).map(function(l){ return '<div class="tc-r tc-w">⚖ '+esc(l)+'</div>'; }).join('')+'</div></div>';
 }
 function varHtml(v,prefix){
   v=String(v||'').trim(); if(!v) return '';
@@ -355,7 +366,7 @@ function varHtml(v,prefix){
 }
 function picCardHtml(p,i){
   var dots = p.slides.length>1 ? '<div class="dots">'+p.slides.map(function(_,j){ return '<b'+(j?'':' class="on"')+'></b>'; }).join('')+'</div>' : '';
-  return '<div class="pc" data-i="'+i+'" data-code="'+esc(p.code)+'"><div class="ph"><img alt="" src="'+p.slides[0].src+'">'+dots+(p.out?'<div class="soldtag">អស់ស្តុក</div>':'')+'</div>'+
+  return '<div class="pc" data-i="'+i+'" data-code="'+esc(p.code)+'"><div class="ph"><img alt="" src="'+p.slides[0].src+'">'+dots+(p.w&&p.w.length?'<div class="wtag">'+p.w.slice(0,3).map(function(l){ return '<span>⚖ '+esc(l)+'</span>'; }).join('')+'</div>':'')+(p.out?'<div class="soldtag">អស់ស្តុក</div>':'')+'</div>'+
     '<div class="inf"><div class="lb">'+esc(p.label)+'</div><div class="cd">'+esc(p.code)+'</div>'+(p.price?'<div class="pr">'+esc(money(p.price))+'</div>':'')+
     '<div class="col"><span>'+varHtml(p.slides[0].v,p.prefix)+'</span></div></div></div>';
 }
@@ -365,7 +376,7 @@ var CUR={pics:[]}, timers=[], pending=false, lastSig='';
 function rerender(){ if(pending) return; pending=true; setTimeout(function(){ pending=false; render(); }, 120); }
 function render(){
   var pd=picCardsData(), texts=textCardsData(pd.asText);
-  var sig=JSON.stringify([S,pd.pics.map(function(p){ return [p.code,p.label,p.price,p.prefix,p.out,p.slides.length,p.slides.map(function(s){return s.v;})]; }),texts]);
+  var sig=JSON.stringify([S,pd.pics.map(function(p){ return [p.code,p.label,p.price,p.prefix,p.out,p.w,p.slides.length,p.slides.map(function(s){return s.v;})]; }),texts]);
   if (sig===lastSig) return; lastSig=sig;
   CUR.pics=pd.pics;
   var st=document.getElementById('stage');

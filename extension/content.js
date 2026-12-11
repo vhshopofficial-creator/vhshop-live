@@ -1,8 +1,10 @@
-/* VH SHOP · Send to overlay — Chrome extension (v1.3)
+/* VH SHOP · Send to overlay — Chrome extension (v1.3.1)
    Wakes up only on a Vrich page that shows the stock list (.monitor-item rows, same reader as VHM's bookmarklet).
    v1.3: the code typed in the Vrich search wins when the search shows more than one code (4D also shows 14D);
          other matches → pick list · colour names drop product words (POWER BANK សរ → សរ) ·
          stock on stream updates by itself when Vrich numbers change (sold-out colours/sizes leave the card).
+   v1.3.1: numbers with commas (QTY 1,554) read again · ⚖ weight boxes on the card (one per size in stock, or one for the item),
+           typed by staff, remembered per code in kv/vhshop_w:{CODE}, sent as item.weights {size: text}.
    When the Vrich search leaves ONE code on the page (or the code typed exactly), a card pops up:
      photo (if saved on Prep) · price · colours in stock · label + position · Send (Ctrl+Enter, Alt+1..5 = position)
    The VH SHOP button bottom-right opens what is on stream now: remove a card, Refresh stock.
@@ -145,9 +147,11 @@
         document.querySelectorAll('tr').forEach(function (tr) {
           if (tr.offsetParent === null || tr.style.display === 'none' || host.contains(tr)) return;
           var t = tr.innerText.replace(/\s+/g, ' ').trim();
-          if (/\d+\s*\/\s*\d+\s*$/.test(t) && /^[A-Za-z0-9]/.test(t)) lines.push(t);
+          if (/\d+\s*\/\s*[\d,]+\s*$/.test(t) && /^[A-Za-z0-9]/.test(t)) lines.push(t);
         });
       }
+      // Vrich writes big numbers with commas (QTY 1,554 · 873 / 1,204): take the commas out or the row is skipped (v1.3.1)
+      lines = lines.map(function (l) { return l.replace(/(\d),(?=\d{3}(?!\d))/g, '$1'); });
       var raw = lines.join('\n'), re = /([\s\S]+?)\s*(\d+(?:\.\d+)?)\s+(\d+)\s+(\d+)\s*\/\s*(\d+)/g, m, codes = {}, order = [], seen = {};
       while ((m = re.exec(raw)) !== null) {
         var ls = m[1].split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
@@ -165,6 +169,22 @@
     /* ---------- state ---------- */
     var TXT = {}, INDEX = {}, THUMB = {}, page = { codes: {}, order: [] }, lastPos = 'auto', labels = {}, dismissed = {}, current = null, drawerOpen = false;
     var searchEl = null, picked = null, pickedFor = null, pickOff = null, autoOn = true;
+    var WTS = {}, wLoaded = {};   // ⚖ weights typed per code: { CODE: { size: '60-70kg' } } ('' = the whole item)
+    function wKey(c) { return 'vhshop_w:' + c.replace(/\//g, '-'); }
+    function loadW(c) {
+      if (wLoaded[c]) return; wLoaded[c] = 1;
+      get(wKey(c)).then(function (d) { if (d && d.w) { WTS[c] = Object.assign({}, d.w, WTS[c] || {}); paint(); } }).catch(function () { delete wLoaded[c]; });
+    }
+    function sizesOf(e) {   // sizes still in stock, in Vrich order
+      var out = [];
+      e.colors.forEach(function (col) { col.sizes.forEach(function (z) { if (z.z && z.remain > 0 && out.indexOf(z.z) < 0) out.push(z.z); }); });
+      return out;
+    }
+    function cleanW(c) {
+      var w = WTS[c] || {}, o = {}, n = 0;
+      Object.keys(w).forEach(function (z) { var v = String(w[z] || '').trim(); if (v) { o[z] = v; n++; } });
+      return n ? o : null;
+    }
     try { chrome.storage.local.get(['vhshopPos', 'vhshopAuto'], function (r) { if (r && r.vhshopPos) { lastPos = r.vhshopPos; paint(); } if (r && r.vhshopAuto === false) autoOn = false; }); } catch (e) {}
     function savePos() { try { chrome.storage.local.set({ vhshopPos: lastPos }); } catch (e) {} }
     function loadIndex() { return get('vhshop_index').then(function (d) { INDEX = (d && d.codes) || {}; paint(); }).catch(function () {}); }
@@ -209,6 +229,8 @@
       '.pill i{width:9px;height:9px;border-radius:5px;background:#5FD39A;display:inline-block}.pill b{font-family:Poppins,sans-serif;color:#F08DB0}' +
       '.pick{display:flex;flex-wrap:wrap;gap:6px}.pk{height:40px;border-radius:8px;border:1px solid #4A3C43;background:#251D21;color:#fff;font:600 15px Poppins,sans-serif;padding:0 12px;cursor:pointer;display:flex;align-items:center;gap:6px}' +
       '.pk span{color:#E8C98F;font-size:13px}.pk.sm{height:30px;font-size:13px;padding:0 9px}.also{display:flex;flex-wrap:wrap;align-items:center;gap:5px}' +
+      '.wts{display:grid;grid-template-columns:1fr 1fr;gap:6px}.wt{display:flex;align-items:center;gap:6px;min-width:0}' +
+      '.wt span{min-width:40px;font:700 14px Poppins,sans-serif;color:#E8C98F}.wt input{height:36px;font-size:15px;min-width:0}.wts.one{grid-template-columns:1fr}' +
       '.auto{display:flex;align-items:center;gap:6px;font-size:13px;color:#BDB0B6;cursor:pointer}.auto input{width:18px;height:18px;padding:0}' +
       'button:focus-visible,input:focus-visible{outline:2px solid #F08DB0;outline-offset:2px}.hide{display:none!important}' +
       '</style>' +
@@ -247,7 +269,8 @@
       var ix = INDEX[c], pic = !!(ix && ix.n > 0), base = baseLabel(c), cloth = CLOTH.indexOf(baseOf(base)) >= 0;
       if (pic) thumbFor(c);
       var custom = labels[c] !== undefined, lab = labelFor(c);
-      var focused = root.activeElement && root.activeElement.id === 'lab';
+      var act = root.activeElement, focused = act && act.tagName === 'INPUT' && pop.contains(act);
+      loadW(c);
       if (focused && pop.dataset.code === c) { renderChips(c, custom); setSendText(c, lab); return; }   // don't redraw while typing
       pop.dataset.code = c;
       pop.innerHTML =
@@ -260,9 +283,14 @@
         (e.sold.length ? '<span class="sold" style="background:none">sold out: ' + esc(e.sold.join(', ')) + '</span>' : '') + '</div>' +
         '<div class="sec"><label class="sub" for="lab">Product label on stream</label><input id="lab" list="lbls" placeholder="pick or type">' +
         '<div class="chips" id="chips"></div></div>' +
+        weightHtml(c, e) +
         '<button type="button" class="send" id="send"><span id="sendText"></span><kbd>Ctrl + Enter</kbd></button>' +
         (page.order.length > 1 ? '<div class="also"><span class="sub">Also on this page:</span>' + page.order.filter(function (x) { return x !== c; }).slice(0, 10).map(function (x) {
           return '<button type="button" class="pk sm" data-c="' + esc(x) + '">' + esc(x) + '</button>'; }).join('') + '</div>' : '');
+      pop.querySelectorAll('.wt input').forEach(function (w) {
+        w.addEventListener('input', function () { (WTS[c] = WTS[c] || {})[w.getAttribute('data-z')] = w.value; });
+        w.addEventListener('keydown', function (ev) { if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') { ev.preventDefault(); send(c); } ev.stopPropagation(); });
+      });
       pop.querySelectorAll('.also .pk').forEach(function (b) { b.onclick = function () { choose(b.getAttribute('data-c')); }; });
       var inp = $('lab'); inp.value = lab;
       inp.addEventListener('input', function () { labels[c] = inp.value; renderChips(c, true); setSendText(c, inp.value); });
@@ -272,6 +300,13 @@
       renderChips(c, custom); setSendText(c, lab);
       $('chips').classList.toggle('hide', !cloth);
       pop.classList.remove('hide');
+    }
+    function weightHtml(c, e) {
+      var zs = sizesOf(e), wv = WTS[c] || {}, list = zs.length ? zs : [''];
+      return '<div class="sec"><span class="sub">⚖ Weight on stream (optional) · e.g. ' + (zs.length ? '60-70kg' : '500g') + '</span>' +
+        '<div class="wts' + (zs.length ? '' : ' one') + '">' + list.map(function (z) {
+          return '<label class="wt"><span>' + (z ? esc(z) : '⚖') + '</span><input data-z="' + esc(z) + '" value="' + esc(wv[z] || '') + '" placeholder="' + (z ? '60-70kg' : '500g') + '" aria-label="Weight' + (z ? ' for ' + esc(z) : '') + '"></label>';
+        }).join('') + '</div></div>';
     }
     function setSendText(c, lab) { var s = $('sendText'); if (s) s.textContent = 'Send ' + c + (lab ? ' as ' + lab : ''); }
     function renderChips(c, custom) {
@@ -297,6 +332,8 @@
         var ix = INDEX[c], pic = !!(ix && ix.n > 0), base = baseLabel(c);
         var lab = String(labelFor(c) || '').trim(); if (lab === base && ((ix && ix.desc) || TXT[c])) lab = '';
         var item = { code: c, label: lab, price: e.price, rows: e.rows, sold: e.sold, at: new Date().toISOString() };
+        var wts = cleanW(c); if (wts) item.weights = wts;
+        if (wts || WTS[c]) put(wKey(c), { code: c, w: wts || {}, at: item.at }).catch(function () {});   // remember for next time
         var dropped = null;
         return mutate('vhshop_overlay_pics', function (o) {
           o.items = o.items.filter(function (x) { return norm(x.code) !== c; });
@@ -332,7 +369,8 @@
       refreshPill().then(function (r) {
         if (!r) { d.innerHTML = '<span class="sub">Cannot reach Firebase.</span>'; return; }
         var row = function (key) { return function (x) {
-          return '<div class="it"><b>' + esc(x.code) + '</b><span>' + esc((x.label ? x.label + ' · ' : '') + ((x.rows || []).join(' / ') || '')) + '</span>' +
+          return '<div class="it"><b>' + esc(x.code) + '</b><span>' + esc((x.label ? x.label + ' · ' : '') + ((x.rows || []).join(' / ') || '') +
+            (x.weights ? ' · ⚖ ' + Object.keys(x.weights).map(function (z) { return (z ? z + ' ' : '') + x.weights[z]; }).join(', ') : '')) + '</span>' +
             '<button type="button" class="x" data-key="' + key + '" data-code="' + esc(x.code) + '" aria-label="Remove ' + esc(x.code) + '">✕</button></div>'; }; };
         d.innerHTML = '<div style="display:flex;align-items:center;gap:8px"><b style="font-size:14px">On stream now</b><button type="button" class="ref" id="ref">Refresh stock</button></div>' +
           '<label class="auto"><input type="checkbox" id="auto"' + (autoOn ? ' checked' : '') + '>Update stock on stream by itself when Vrich numbers change</label>' +

@@ -263,6 +263,7 @@ function inStockPhotos(photos, it){   // same rule as the overlay: hide photos o
   var keep=photos.filter(function(p){ var ws=words(p.v); if(!ws.length) return true; if(!ws.some(function(w){ return known[w]; })) return true; return ws.some(function(w){ return inS[w]; }); });
   return keep.length?keep:photos;
 }
+function wText(it){ var w=it&&it.weights; return w?Object.keys(w).filter(function(z){ return String(w[z]||'').trim(); }).map(function(z){ return (z?z+' ':'')+w[z]; }).join(' · '):''; }   // v1.3.1 ⚖ from the extension
 function soldOut(it){ return !!(it && Array.isArray(it.sold) && Array.isArray(it.rows) && !it.rows.length); }   // v1.3: every colour sold on Vrich
 function labelBase(c){ var ix=INDEX[c], t=TXT[c]; return (ix&&ix.desc)||(t&&t[1])||''; }
 function hasPhotos(c){ var ix=INDEX[c]; return !!(ix && ix.n>0); }
@@ -382,6 +383,7 @@ function renderCards(){
       '<div class="info"><div class="top"><span class="slot" style="color:var(--acc)">PICTURE '+(i+1)+'</span><span class="age">on stream '+ago(it.at)+'</span>'+
       (need?'<span class="pill warn">ត្រូវការព័ត៌មាន</span>':'')+(soldOut(it)?'<span class="pill warn">អស់ស្តុក · sold out</span>':'')+(soldN>0?'<span class="pill mute">'+soldN+' sold-out colour'+(soldN>1?'s':'')+' hidden</span>':'')+'</div>'+
       '<div class="row lrow"></div><div class="row crow"><span class="code">'+esc(c)+'</span></div>'+
+      (wText(it)?'<span class="hint">⚖ '+esc(wText(it))+'</span>':'')+
       '<div class="vchips">'+photos.map(function(p,j){ return '<span class="vchip'+(j===k?' on':'')+'">'+esc(p.v||'(no name)')+'</span>'; }).join('')+'</div></div>';
     d.querySelector('.top').appendChild(xBtn(function(){ removeItem('vhshop_overlay_pics',c); },c));
     var lr=d.querySelector('.lrow'); lr.appendChild(labelBox('vhshop_overlay_pics',it,c)); var pc=posChips('vhshop_overlay_pics',it,c); if(pc) lr.appendChild(pc);
@@ -400,7 +402,7 @@ function renderCards(){
       (!t&&!it.label&&!it.price?'<span class="pill warn">គ្មានរូប · no info</span>':'')+(out?'<span class="pill warn">អស់ស្តុក · sold out</span>':'')+'</div>'+
       '<div class="row crow"><span class="code">'+esc(c)+'</span></div><div class="row lrow"></div>'+
       '<div class="rows'+(rows.length>6?' two':'')+'">'+rows.map(function(r){ return '<div>'+esc(r)+'</div>'; }).join('')+'</div>'+
-      (rows.length>6?'<span class="hint">'+rows.length+' rows → 2 columns on stream</span>':'');
+      (rows.length>6?'<span class="hint">'+rows.length+' rows → 2 columns on stream</span>':'')+(wText(it)?'<span class="hint">⚖ '+esc(wText(it))+'</span>':'');
     d.querySelector('.top').appendChild(xBtn(function(){ removeItem('vhshop_overlay_text',c); },c));
     d.querySelector('.crow').appendChild(priceBox('vhshop_overlay_text',it,c,defPrice));
     var lr=d.querySelector('.lrow'); lr.appendChild(labelBox('vhshop_overlay_text',it,c)); var pc=posChips('vhshop_overlay_text',it,c); if(pc) lr.appendChild(pc);

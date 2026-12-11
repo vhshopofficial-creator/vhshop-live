@@ -1,4 +1,8 @@
-# VH SHOP live set — v1.3
+# VH SHOP live set — v1.3.1
+
+v1.3.1 (11 Dec 2026):
+- **Card didn't pop up for big stock (U949):** Vrich writes QTY as `1,554`; the comma made the extension skip the row. Fixed.
+- **⚖ Weight:** the pop-up card has a weight box for each size in stock (2XL `60-70kg`, 3XL `70-80kg`), or one box for items without sizes (`500g`). Type it, then Send. It is remembered per code (kv `vhshop_w:{CODE}`) and filled in next time. On stream: text cards get a ⚖ line per size, picture cards a small ⚖ tag on the photo. A size that sells out drops its weight from the stream. Leave the boxes empty for no weight.
 
 v1.3 (10 Dec 2026):
 - **Shoes / any code whose search also shows other codes:** typing `4D` in Vrich shows 4D and 14D. The card now opens for the code typed exactly (4D), with an **Also on this page** button for the others. `4D37` opens 4D. If nothing matches exactly (e.g. `D3`), a pick list shows the codes.
@@ -70,6 +74,7 @@ Rules: code with photos (saved on Prep) → picture card (max 3, newest on top, 
 - `vhshop_overlay_pics` `{items:[{code,label,price,rows,at}]}` — host + extension
 - `vhshop_overlay_text` `{items:[{code,label,price,rows,at}]}` — host + extension
 - `vhshop_settings` `{theme,tint,size,bnSize,ftSize,motion,sec,banner,titles,badge}` — host
+- `vhshop_w:{CODE}` `{code, w:{SIZE:text}, at}` — ⚖ weights typed on the extension card ('' = whole item) — extension
 - `vhshop_vc:{CODE}` `{code, colors:[...], at}` — colours seen on Vrich — extension (read by Prep)
 - `vhshop_host_notes` `{notes:{CODE:text}}` — host
 
